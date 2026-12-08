@@ -195,7 +195,7 @@ for (let i=0;i<N;i++){
   const r = 3.9 * (1 - t * 0.8) + 1.15;
   const a = i * 2.399963;
   const s = new THREE.Group();
-  const mk = (t) => new THREE.Mesh(new THREE.PlaneGeometry(1, 1.05, 1, 1), new THREE.MeshStandardMaterial({map:t, transparent:true, alphaTest:0.4, side:THREE.DoubleSide, roughness:0.55, emissive:0x4a5f88, emissiveIntensity:0.42}));
+  const mk = (t) => new THREE.Mesh(new THREE.PlaneGeometry(1, 1.05, 1, 1), new THREE.MeshBasicMaterial({map:t, transparent:true, alphaTest:0.4, side:THREE.DoubleSide, color:0xffffff, toneMapped:false}));
   const pF = mk(texF); pF.position.z = 0.0; s.add(pF);
 
   const size = 1.35 + Math.random() * 0.45;
