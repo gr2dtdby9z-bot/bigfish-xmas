@@ -197,12 +197,12 @@ for (let i=0;i<N;i++){
   const a = i * 2.399963;
   const s = new THREE.Group();
   const mk = (t) => new THREE.Mesh(new THREE.PlaneGeometry(1, 1.05, 1, 1), new THREE.MeshBasicMaterial({map:t, transparent:true, alphaTest:0.4, side:THREE.DoubleSide, color:0xffffff, toneMapped:false}));
-  const pF = mk(TEXES[fishes.length % TEXES.length]); pF.position.z = 0.0; s.add(pF);
+  const pF = mk(TEXES[fishes.length % TEXES.length], fishes.length % TEXES.length); pF.position.z = 0.0; s.add(pF);
 
   const size = 1.35 + Math.random() * 0.45;
   s.scale.multiplyScalar(size);
   s.position.set(Math.cos(a)*r, y, Math.sin(a)*r);
-  s.userData = { y, phase: Math.random()*Math.PI*2, size, kick: 0, base: r, baseScale: size };
+  s.userData = { y, phase: Math.random()*Math.PI*2, size, kick: 0, base: r, baseScale: size, texIdx: (fishes.length % TEXES.length) };
   treeGroup.add(s); fishes.push(s);
 }
 
@@ -451,21 +451,34 @@ scene.add(dust);
 
 // ===== 点击音效（boing）=====
 let actx = null;
-function boing() {
+function boing(idx) {
   try {
     actx = actx || new (window.AudioContext || window.webkitAudioContext)();
     const t = actx.currentTime;
-    const o = actx.createOscillator();
-    const g = actx.createGain();
+    // 每种鱼一个音（五声音阶），再加一点随机，敲起来像 duang
+    const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 587.33*2, 659.25*2, 493.88, 698.46, 830.61, 932.33, 1046.5, 466.16, 622.25, 739.99];
+    const base = scale[(idx || 0) % scale.length] * (0.97 + Math.random() * 0.06);
+    const t0 = t;
+    const o = actx.createOscillator(), g = actx.createGain();
     o.type = "sine";
-    o.frequency.setValueAtTime(620, t);
-    o.frequency.exponentialRampToValueAtTime(170, t + 0.18);
-    o.frequency.exponentialRampToValueAtTime(420, t + 0.32);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.22, t + 0.015);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.36);
+    o.frequency.setValueAtTime(base * 0.75, t0);
+    o.frequency.exponentialRampToValueAtTime(base * 1.18, t0 + 0.05);
+    o.frequency.exponentialRampToValueAtTime(base * 0.62, t0 + 0.26);
+    // 第二个泛音，增加"弹"的质感
+    const o2 = actx.createOscillator(), g2 = actx.createGain();
+    o2.type = "triangle";
+    o2.frequency.setValueAtTime(base * 1.5, t0);
+    o2.frequency.exponentialRampToValueAtTime(base * 1.05, t0 + 0.2);
+    g2.gain.setValueAtTime(0.0001, t0);
+    g2.gain.exponentialRampToValueAtTime(0.06, t0 + 0.012);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.22);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.26, t0 + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.32);
     o.connect(g); g.connect(actx.destination);
-    o.start(t); o.stop(t + 0.38);
+    o2.connect(g2); g2.connect(actx.destination);
+    o.start(t0); o.stop(t0 + 0.34);
+    o2.start(t0); o2.stop(t0 + 0.24);
   } catch (e) {}
 }
 
@@ -481,7 +494,7 @@ window.addEventListener("pointerup", (e) => {
   if (!hits.length) return;
   let o = hits[0].object;
   while (o && o.userData && o.userData.kick === undefined) o = o.parent;
-  if (o && o.userData && o.userData.kick !== undefined) { o.userData.kick = 1; boing(); }
+  if (o && o.userData && o.userData.kick !== undefined) { o.userData.kick = 1; boing(o.userData.texIdx || 0); }
 }, true);
 
 const clock = new THREE.Clock();
