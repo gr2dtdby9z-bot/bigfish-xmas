@@ -289,7 +289,8 @@ for (let i=0;i<N;i++){
   const size = 1.35 + Math.random() * 0.45;
   s.scale.multiplyScalar(size);
   s.position.set(Math.cos(a)*r, y, Math.sin(a)*r);
-  s.userData = { y, phase: Math.random()*Math.PI*2, size, kick: 0, base: r, baseScale: size, texIdx: (fishes.length % TEXES.length) };
+  const __ix = fishes.length % TEXES.length;
+  s.userData = { y, phase: Math.random()*Math.PI*2, size, kick: 0, base: r, baseScale: size, texIdx: __ix, ang: a, drag: new THREE.Vector3(), dragV: new THREE.Vector3(), grabbed: false };
   treeGroup.add(s); fishes.push(s);
 }
 
@@ -599,9 +600,43 @@ function animate(){
       extra = Math.sin(t * 22) * 0.55 * d.kick;
       d.kick = Math.max(0, d.kick - 0.014);
     }
-    f.position.y = d.y + bob + extra;
+    if (!d.grabbed) { d.dragV.addScaledVector(d.drag, -0.22); d.dragV.multiplyScalar(0.84); d.drag.add(d.dragV); }
+    f.position.set(Math.cos(d.ang) * d.base + d.drag.x, d.y + bob + extra + d.drag.y, Math.sin(d.ang) * d.base + d.drag.z);
+    const stretch = 1 + Math.min(0.35, d.drag.length() * 0.10);
+    f.scale.setScalar(d.baseScale * (2 - stretch) * 0.5 + d.baseScale * 0.5 * stretch);
     f.lookAt(camera.position);
   });
+  for (let i = __falling.length - 1; i >= 0; i--){
+    const f = __falling[i];
+    if (!f.landed){
+      f.v += 0.055;
+      f.mesh.position.y -= f.v;
+      f.mesh.lookAt(camera.position);
+      if (f.mesh.position.y <= 5.6){
+        f.landed = true;
+        boing(Math.floor(Math.random()*TEXES.length));
+        fishes.forEach(o => {
+          const d2 = o.position.distanceTo(f.mesh.position);
+          if (d2 < 3.2) { o.userData.kick = Math.min(1, 1.1 - d2 * 0.22); }
+        });
+        f.life = 0;
+      }
+    } else {
+      f.life += 1;
+      f.mesh.position.y -= 0.35;
+      f.mesh.material.opacity = Math.max(0, 1 - f.life / 22);
+      if (f.life > 22){ scene.remove(f.mesh); f.mesh.geometry.dispose(); f.mesh.material.dispose(); __falling.splice(i,1); }
+    }
+  }
+  halo.rotation.z += 0.006;
+  {
+    const bp = sparkGeo.attributes.position;
+    for (let i=0;i<sparkN;i++){
+      bp.array[i*3+1] -= sparkSp[i] * 3.2;
+      if (bp.array[i*3+1] < 1.2) bp.array[i*3+1] = 12.5;
+    }
+    bp.needsUpdate = true;
+  }
   topStar.rotation.y += 0.012;
   topStar.rotation.x = Math.sin(t*0.7)*0.14;
   warm.intensity = 12 + Math.sin(t*2.4)*3;
@@ -641,6 +676,93 @@ function animate(){
   renderer.render(scene, camera);
   requestAnimationFrame(animate);
 }
+// ===== 拖拽大肥鱼（松手回弹）=====
+window.__dragReady = true;
+{
+  const ray = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const el = renderer.domElement;
+  const planeN = new THREE.Vector3();
+  const plane = new THREE.Plane();
+  const last = new THREE.Vector3();
+  let held = null;
+  const setNDC = (e) => {
+    const r = el.getBoundingClientRect();
+    ndc.x = ((e.clientX - r.left) / r.width) * 2 - 1;
+    ndc.y = -((e.clientY - r.top) / r.height) * 2 + 1;
+  };
+  el.addEventListener('pointerdown', (e) => {
+    setNDC(e); ray.setFromCamera(ndc, camera);
+    const hits = ray.intersectObjects(fishes, true);
+    if (!hits.length) return;
+    let o = hits[0].object;
+    while (o && (!o.userData || o.userData.kick === undefined)) o = o.parent;
+    if (!o) return;
+    held = o; o.userData.grabbed = true; o.userData.kick = 0.8;
+    boing(o.userData.texIdx || 0);
+    controls.enabled = false;
+    camera.getWorldDirection(planeN);
+    plane.setFromNormalAndCoplanarPoint(planeN, o.position);
+    ray.ray.intersectPlane(plane, last);
+    el.setPointerCapture && el.setPointerCapture(e.pointerId);
+  }, {passive:true});
+  el.addEventListener('pointermove', (e) => {
+    if (!held) return;
+    setNDC(e); ray.setFromCamera(ndc, camera);
+    const p = new THREE.Vector3();
+    if (ray.ray.intersectPlane(plane, p)) {
+      held.userData.drag.add(p.clone().sub(last));
+      last.copy(p);
+    }
+  }, {passive:true});
+  const release = () => { if (held) { held.userData.grabbed = false; held = null; controls.enabled = true; } };
+  el.addEventListener('pointerup', release);
+  el.addEventListener('pointercancel', release);
+  el.addEventListener('pointerleave', release);
+}
+
+// ===== 从天而降的大肥鱼 =====
+const __falling = [];
+window.__dropFish = function(){
+  const tex = TEXES[Math.floor(Math.random()*TEXES.length)];
+  const mat = new THREE.MeshBasicMaterial({map:tex, transparent:true, alphaTest:0.4, side:THREE.DoubleSide, toneMapped:false});
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1.05), mat);
+  const a = Math.random() * Math.PI * 2, rr = 0.6 + Math.random() * 1.8;
+  mesh.position.set(Math.cos(a)*rr, 13.5 + Math.random()*1.5, Math.sin(a)*rr);
+  mesh.scale.setScalar(1.7);
+  scene.add(mesh);
+  __falling.push({mesh, v: 0, landed:false});
+};
+
+// ===== 顶部灯光柱 + 光环（照豆包那样）=====
+const __beam = new THREE.Group();
+const beamMat = new THREE.MeshBasicMaterial({color:0xffffff, transparent:true, opacity:0.10, blending:THREE.AdditiveBlending, depthWrite:false, side:THREE.DoubleSide});
+const beamGeo = new THREE.ConeGeometry(2.6, 9.2, 40, 1, true);
+const beamMesh = new THREE.Mesh(beamGeo, beamMat);
+beamMesh.position.y = 8.55 - 4.6;
+__beam.add(beamMesh);
+const haloMat = new THREE.MeshBasicMaterial({color:0xfff4d6, transparent:true, opacity:0.55, blending:THREE.AdditiveBlending, depthWrite:false});
+const halo = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.035, 10, 64), haloMat);
+halo.position.y = 8.6; halo.rotation.x = -Math.PI/2 + 0.35;
+__beam.add(halo);
+const sparkN = 140;
+const sparkPos = new Float32Array(sparkN * 3);
+const sparkSp = new Float32Array(sparkN);
+for (let i=0;i<sparkN;i++){
+  const a = Math.random()*Math.PI*2, rr = Math.random()*2.2;
+  sparkPos[i*3] = Math.cos(a)*rr;
+  sparkPos[i*3+1] = 4 + Math.random()*8.5;
+  sparkPos[i*3+2] = Math.sin(a)*rr;
+  sparkSp[i] = 0.01 + Math.random()*0.03;
+}
+const sparkGeo = new THREE.BufferGeometry();
+sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+const sparkMat = new THREE.PointsMaterial({color:0xfff0c8, size:0.075, transparent:true, opacity:0.85, depthWrite:false, blending:THREE.AdditiveBlending});
+const sparkPts = new THREE.Points(sparkGeo, sparkMat);
+__beam.add(sparkPts);
+scene.add(__beam);
+window.__beam = __beam;
+
 window.__scene = scene; window.__controls = controls; window.__camera = camera;
 window.__snow = snow; window.__dust = dust; window.__ring = ring;
 window.__capture = function(){
@@ -655,6 +777,20 @@ window.__lights = function(mode){
   if (mode === 0){ scene.background.setHex(0x070b18); scene.fog.color.setHex(0x070b18); renderer.toneMappingExposure = 1.0; }
   if (mode === 1){ scene.background.setHex(0x101a33); scene.fog.color.setHex(0x101a33); renderer.toneMappingExposure = 1.28; }
   if (mode === 2){ scene.background.setHex(0x1a0f24); scene.fog.color.setHex(0x1a0f24); renderer.toneMappingExposure = 0.95; }
+};
+
+window.__setLightTint = function(hex){
+  try {
+    if (window.__beam){
+      window.__beam.traverse(function(o){
+        if (o.material && (o.material === beamMat || o.material === haloMat || o.material === sparkMat)) {
+          o.material.color.setHex(hex);
+        }
+      });
+    }
+    if (warm) warm.color.setHex(hex);
+    if (typeof amb !== 'undefined' && amb) amb.color.setHex(hex);
+  } catch(e){}
 };
 window.__tint = [];
 scene.traverse(o => {
@@ -711,7 +847,7 @@ addEventListener('resize', ()=>{
   PAL.forEach(function(c, i){
     var d = document.createElement('i');
     d.style.background = c.dot;
-    d.onclick = function(){ applyTheme(i); };
+    d.onclick = function(){ applyTheme(i); if (window.__setLightTint) window.__setLightTint(PAL[i].band); };
     sw.appendChild(d);
   });
   function applyTheme(i){
@@ -829,6 +965,36 @@ addEventListener('resize', ()=>{
       }
     };
   }
+})();
+</script>
+
+<style>
+#rdrop{position:fixed;right:10px;top:38%;z-index:41;width:44px;height:170px;border-radius:22px;border:1px solid rgba(160,195,240,.35);background:rgba(10,20,40,.42);backdrop-filter:blur(6px);touch-action:none;overflow:hidden}
+#rdrop .knob{position:absolute;left:6px;right:6px;top:6px;height:52px;border-radius:18px;background:linear-gradient(180deg,#8fb8ea,#5a86c9);box-shadow:0 3px 12px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;color:#0a1526;font-size:15px}
+#rdrop span{position:absolute;left:0;right:0;bottom:6px;text-align:center;font-size:9.5px;color:#9fb6d4;opacity:.7}
+</style>
+<div id="rdrop"><div class="knob">&#9660;</div><span>下滑</span></div>
+<script>
+(function(){
+  var bar = document.getElementById('rdrop'), knob = bar.querySelector('.knob');
+  var dragging = false, startY = 0, id = null;
+  function down(e){ dragging = true; startY = e.clientY; id = e.pointerId; bar.setPointerCapture && bar.setPointerCapture(id); }
+  function move(e){
+    if (!dragging) return;
+    var dy = Math.min(100, Math.max(0, e.clientY - startY));
+    knob.style.top = (6 + dy) + 'px';
+  }
+  function up(e){
+    if (!dragging) return;
+    var dy = Math.min(100, Math.max(0, e.clientY - startY));
+    knob.style.top = '6px';
+    dragging = false;
+    if (dy > 46 && window.__dropFish) window.__dropFish();
+  }
+  bar.addEventListener('pointerdown', down);
+  bar.addEventListener('pointermove', move);
+  bar.addEventListener('pointerup', up);
+  bar.addEventListener('pointercancel', up);
 })();
 </script>
 </body>
